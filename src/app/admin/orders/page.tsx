@@ -66,7 +66,8 @@ export default function AdminOrdersPage() {
       const res = await fetch('/api/orders');
       const data = await res.json();
       if (res.ok) {
-        setOrders(data); // Hydrate order state list
+        const orderList = Array.isArray(data) ? data : (data.orders || []);
+        setOrders(orderList); // Hydrate order state list safely
       } else {
         toast.error(data.error || 'Failed to load orders');
       }

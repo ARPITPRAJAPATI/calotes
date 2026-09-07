@@ -37,10 +37,45 @@ export async function POST(req: Request) {
 
     await connectDB();
 
-    // 3. ─── SERVER-SIDE PRICE RECOMPUTATION ─────────────────────────────────────
+    // 3. ─── SERVER-SIDE PRICE RECOMPUTATION (BATCHED O(1) LOOKUP) ───────────────
     // CRITICAL: We NEVER trust the client-supplied price.
-    // Every product price and availability is fetched fresh from the database.
-    // This is the primary defence against price manipulation attacks.
+    // All product prices and stock availability are fetched in 1 single batched query
+    // from MongoDB Atlas, completely eliminating N+1 network latency.
+
+    // Validate all product IDs upfront
+    for (const item of items) {
+      const productId = item.productId || item.product;
+      if (!productId || !isValidObjectId(productId)) {
+        return NextResponse.json(
+          { error: `Invalid product ID: ${productId}` },
+          { status: 400 }
+        );
+      }
+    }
+
+    // Extract unique product IDs for single-batch query
+    const productIds = Array.from(new Set(items.map((item) => String(item.productId || item.product))));
+
+    const dbProducts = await Product.find({ _id: { $in: productIds } })
+      .select('name price stock images')
+      .lean();
+
+    // Map by string ID for instantaneous O(1) order-independent lookup
+    const productMap = new Map<string, any>(
+      dbProducts.map((p: any) => [String(p._id), p])
+    );
+
+    // Pre-aggregate requested item quantities per product across all size selections
+    // to prevent multi-size over-allocation against available inventory
+    const totalRequestedPerProduct = new Map<string, number>();
+    for (const item of items) {
+      const pId = String(item.productId || item.product);
+      totalRequestedPerProduct.set(
+        pId,
+        (totalRequestedPerProduct.get(pId) || 0) + (Number(item.quantity) || 1)
+      );
+    }
+
     let serverComputedTotal = 0;
     const validatedItems: Array<{
       product: string;
@@ -52,19 +87,8 @@ export async function POST(req: Request) {
     }> = [];
 
     for (const item of items) {
-      const productId = item.productId || item.product;
-      // Validate each product ID is a proper ObjectId before querying
-      if (!productId || !isValidObjectId(productId)) {
-        return NextResponse.json(
-          { error: `Invalid product ID: ${productId}` },
-          { status: 400 }
-        );
-      }
-
-      // Fetch product directly from DB — authoritative source for price and stock
-      const product = await Product.findById(productId)
-        .select('name price stock images')
-        .lean();
+      const productId = String(item.productId || item.product);
+      const product = productMap.get(productId);
 
       if (!product) {
         return NextResponse.json(
@@ -81,7 +105,8 @@ export async function POST(req: Request) {
       // NOTE: This is a pre-check only. Actual atomic stock decrement happens in
       // the payment verify route AFTER payment is confirmed. This prevents
       // users from placing orders on out-of-stock items before paying.
-      if (product.stock !== undefined && product.stock < item.quantity) {
+      const totalRequested = totalRequestedPerProduct.get(productId) || item.quantity;
+      if (product.stock !== undefined && product.stock < totalRequested) {
         const msg = product.stock === 0
           ? `Vault Alert: The piece "${product.name}" was just acquired by another collector.`
           : `Insufficient stock for "${product.name}". Only ${product.stock} available.`;
@@ -222,8 +247,10 @@ export async function POST(req: Request) {
   }
 }
 
-// GET orders API route: returns lists of all transaction logs globally (Admin protected)
-export async function GET() {
+// GET orders API route: returns lists of transaction logs (Admin protected)
+// Supports ?page=1&limit=25 for high-scale memory preservation, while retaining
+// backward-compatible raw array responses if query parameters are omitted.
+export async function GET(req: Request) {
   try {
     // 1. Confirm administrative authorization session role privileges
     const session = await auth();
@@ -232,7 +259,40 @@ export async function GET() {
     }
 
     await connectDB();
-    // Retrieve all orders, populating email/name values from matching User records, sorted newest first
+
+    const { searchParams } = new URL(req.url);
+    const pageParam = searchParams.get('page');
+
+    if (pageParam) {
+      const page = Math.max(1, parseInt(pageParam, 10) || 1);
+      const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '25', 10)));
+      const skip = (page - 1) * limit;
+
+      const [orders, totalOrders] = await Promise.all([
+        Order.find()
+          .populate('user', 'name email')
+          .sort('-createdAt')
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+        Order.countDocuments(),
+      ]);
+
+      const { syncPendingOrdersBatch } = await import('@/lib/razorpaySync');
+      const syncedOrders = await syncPendingOrdersBatch(orders);
+
+      return NextResponse.json({
+        orders: syncedOrders,
+        pagination: {
+          page,
+          limit,
+          totalOrders,
+          totalPages: Math.ceil(totalOrders / limit),
+        },
+      });
+    }
+
+    // Backward-compatible fallback: return full raw array if no ?page= param
     const orders = await Order.find()
       .populate('user', 'name email')
       .sort('-createdAt')

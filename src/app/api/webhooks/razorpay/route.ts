@@ -109,13 +109,18 @@ export async function POST(req: Request) {
       // ── Atomic stock decrement ──────────────────────────────────────────────
       try {
         const Product = (await import('@/models/Product')).default;
-        for (const item of order.items) {
-          await Product.findByIdAndUpdate(item.product, {
-            $inc: { stock: -item.quantity },
-          });
-          // Floor to 0 to prevent negative stock
-          await Product.findOneAndUpdate(
-            { _id: item.product, stock: { $lt: 0 } },
+        const bulkOps = order.items.map((item: any) => ({
+          updateOne: {
+            filter: { _id: item.product },
+            update: { $inc: { stock: -item.quantity } },
+          },
+        }));
+
+        if (bulkOps.length > 0) {
+          await Product.bulkWrite(bulkOps, { ordered: false });
+          // Re-floor stock to 0 if it somehow went negative in single batched update
+          await Product.updateMany(
+            { _id: { $in: order.items.map((i: any) => i.product) }, stock: { $lt: 0 } },
             { $set: { stock: 0 } }
           );
         }

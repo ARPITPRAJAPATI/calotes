@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, after } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import crypto from 'crypto';
 import connectDB from '@/lib/db';
@@ -102,14 +102,18 @@ export async function POST(req: Request) {
     // findOneAndUpdate with the $inc operator is atomic at the MongoDB document level.
     try {
       const Product = (await import('@/models/Product')).default;
-      for (const item of order.items) {
-        // Decrement stock atomically. The $max operator with 0 ensures stock never goes negative.
-        await Product.findByIdAndUpdate(item.product, {
-          $inc: { stock: -item.quantity },
-        });
-        // Re-floor stock to 0 if it somehow went negative (belt+suspenders)
-        await Product.findOneAndUpdate(
-          { _id: item.product, stock: { $lt: 0 } },
+      const bulkOps = order.items.map((item: any) => ({
+        updateOne: {
+          filter: { _id: item.product },
+          update: { $inc: { stock: -item.quantity } },
+        },
+      }));
+
+      if (bulkOps.length > 0) {
+        await Product.bulkWrite(bulkOps, { ordered: false });
+        // Re-floor stock to 0 if it somehow went negative in single batched update
+        await Product.updateMany(
+          { _id: { $in: order.items.map((i: any) => i.product) }, stock: { $lt: 0 } },
           { $set: { stock: 0 } }
         );
       }
@@ -141,30 +145,39 @@ export async function POST(req: Request) {
       console.error('[WARN] Coupon usage update failed for order', order_id, couponErr);
     }
 
-    // 9. ── Trigger order confirmation email (non-blocking, best-effort) ─────────
-    try {
-      const populatedOrder = await Order.findById(order_id).populate('user', 'email').lean() as any;
-      const recipientEmail = populatedOrder?.user?.email || (session?.user as any)?.email;
-      
-      if (recipientEmail) {
-        const baseUrl = process.env.NEXTAUTH_URL || process.env.AUTH_URL?.replace('/api/auth', '') || 'http://localhost:3000';
-        fetch(`${baseUrl}/api/send-email`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Internal-Secret': process.env.INTERNAL_API_SECRET || '',
-          },
-          body: JSON.stringify({
-            to: recipientEmail,
-            subject: `Your drip is officially secured! (Order #${String(order_id).slice(-6).toUpperCase()})`,
-            orderId: order_id,
-            total: order.totalAmount,
-          }),
-        });
+    // 9. ── Trigger order confirmation email in background using Next.js 16 after() ───
+    // Using after() guarantees:
+    // 1. Customer receives instant 200 OK success response with 0ms added latency
+    // 2. Vercel Lambda container stays alive until the email fetch finishes
+    // 3. Email network errors are isolated and will never fail an already-paid order
+    after(async () => {
+      try {
+        const populatedOrder = await Order.findById(order_id).populate('user', 'email').lean() as any;
+        const recipientEmail = populatedOrder?.user?.email || (session?.user as any)?.email;
+        
+        if (recipientEmail) {
+          const baseUrl = process.env.NEXTAUTH_URL || process.env.AUTH_URL?.replace('/api/auth', '') || 'http://localhost:3000';
+          const res = await fetch(`${baseUrl}/api/send-email`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Internal-Secret': process.env.INTERNAL_API_SECRET || '',
+            },
+            body: JSON.stringify({
+              to: recipientEmail,
+              subject: `Your drip is officially secured! (Order #${String(order_id).slice(-6).toUpperCase()})`,
+              orderId: order_id,
+              total: order.totalAmount,
+            }),
+          });
+          if (!res.ok) {
+            console.warn('[EMAIL] Background confirmation email returned non-OK status:', res.status);
+          }
+        }
+      } catch (e) {
+        console.error('[WARN] Background confirmation email failed for order', order_id, e);
       }
-    } catch (e) {
-      console.error('[WARN] Email trigger failed for order', order_id, e);
-    }
+    });
 
     return NextResponse.json({ success: true }, { status: 200 });
   } catch (error: any) {
