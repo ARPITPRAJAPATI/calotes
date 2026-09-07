@@ -5,64 +5,62 @@ import mongoose from 'mongoose';
 const MONGODB_URI = process.env.MONGODB_URI;
 
 /**
- * Global caching is used here to maintain a single cached database connection
- * across hot reloads in Next.js development. This prevents MongoDB connections
- * from growing exponentially during frequent API route executions.
+ * Global caching is used to maintain a single cached database connection
+ * across serverless invocations and hot reloads in Next.js.
+ * This prevents connection leaks and eliminates race conditions.
  */
-let cached = (global as any).mongoose;
+interface MongooseCache {
+  conn: typeof mongoose | null;
+  promise: Promise<typeof mongoose> | null;
+}
 
-// If mongoose cache does not exist on the global context (e.g. initial start)
+let cached: MongooseCache = (global as any).mongoose;
+
 if (!cached) {
-  // Initialize the cached object on global scope with empty connection and promise references
   cached = (global as any).mongoose = { conn: null, promise: null };
 }
 
-// Declare the asynchronous database connector function
-async function connectDB() {
-  // If the MONGODB_URI variable is missing, throw a configuration error immediately
+async function connectDB(): Promise<typeof mongoose> {
   if (!MONGODB_URI) {
     throw new Error('Please define the MONGODB_URI environment variable inside .env.local');
   }
 
-  // If a connection is active AND readyState is 1 (connected), return it directly
+  // 1. If an active connection exists and readyState is 1 (connected), reuse it immediately (0ms)
   if (cached.conn && mongoose.connection.readyState === 1) {
     return cached.conn;
   }
 
-  // If connection is disconnected (0) or missing, reset stale cache
-  if (!cached.conn || mongoose.connection.readyState === 0) {
-    cached.conn = null;
-    cached.promise = null;
-  }
-
-  // If there is no connection request currently in progress
+  // 2. If a connection attempt is already in progress, DO NOT reset it!
+  // Concurrent requests must wait on the same pending promise instead of restarting it.
   if (!cached.promise) {
-    const opts = {
-      bufferCommands: true, // Enable Mongoose command buffering during serverless connection handshakes
+    const opts: mongoose.ConnectOptions = {
+      bufferCommands: false, // Prevents hanging commands when connection is establishing
       maxPoolSize: 10,
       serverSelectionTimeoutMS: 5000,
+      socketTimeoutMS: 45000,
     };
 
-    // Trigger mongoose.connect and save the returned Promise in cache
     cached.promise = mongoose.connect(MONGODB_URI, opts).then((mongooseInstance) => {
+      cached.conn = mongooseInstance;
       return mongooseInstance;
+    }).catch((err) => {
+      // If connection fails, clear the promise so future calls can retry cleanly
+      cached.promise = null;
+      cached.conn = null;
+      throw err;
     });
   }
 
   try {
-    // Await the connection promise to resolve and store the established connection instance in cache
     cached.conn = await cached.promise;
   } catch (e) {
-    // If connection establishment fails, reset the cache to null so subsequent attempts can retry
     cached.promise = null;
     cached.conn = null;
     throw e;
   }
 
-  // Return the active connection instance
   return cached.conn;
 }
 
-// Export the connectDB function as default export
 export default connectDB;
 

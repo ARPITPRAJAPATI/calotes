@@ -66,26 +66,24 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
     const syncCloudCart = async () => {
       try {
-        const res = await fetch("/api/user/sync");
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data.cart) && data.cart.length > 0) {
-            setItems((localItems) => {
-              // Merge local & cloud items, deduplicating matching productId + size
-              const merged = [...localItems];
-              data.cart.forEach((cloudItem: CartItem) => {
-                const idx = merged.findIndex(
-                  (i) => i.productId === cloudItem.productId && i.size === cloudItem.size
-                );
-                if (idx > -1) {
-                  merged[idx] = { ...merged[idx], quantity: Math.max(merged[idx].quantity, cloudItem.quantity) };
-                } else {
-                  merged.push(cloudItem);
-                }
-              });
-              return merged;
+        const { fetchUserSyncData } = await import("@/lib/userSync");
+        const data = await fetchUserSyncData();
+        if (Array.isArray(data.cart) && data.cart.length > 0) {
+          setItems((localItems) => {
+            // Merge local & cloud items, deduplicating matching productId + size
+            const merged = [...localItems];
+            data.cart.forEach((cloudItem: CartItem) => {
+              const idx = merged.findIndex(
+                (i) => i.productId === cloudItem.productId && i.size === cloudItem.size
+              );
+              if (idx > -1) {
+                merged[idx] = { ...merged[idx], quantity: Math.max(merged[idx].quantity, cloudItem.quantity) };
+              } else {
+                merged.push(cloudItem);
+              }
             });
-          }
+            return merged;
+          });
         }
       } catch (err) {
         console.error("Failed to sync cloud cart:", err);

@@ -58,21 +58,19 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
 
     const syncCloudWishlist = async () => {
       try {
-        const res = await fetch("/api/user/sync");
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data.wishlist) && data.wishlist.length > 0) {
-            setItems((localItems) => {
-              // Merge local & cloud items, deduplicating matching productId
-              const merged = [...localItems];
-              data.wishlist.forEach((cloudItem: WishlistItem) => {
-                if (!merged.some((i) => i.productId === cloudItem.productId)) {
-                  merged.push(cloudItem);
-                }
-              });
-              return merged;
+        const { fetchUserSyncData } = await import("@/lib/userSync");
+        const data = await fetchUserSyncData();
+        if (Array.isArray(data.wishlist) && data.wishlist.length > 0) {
+          setItems((localItems) => {
+            // Merge local & cloud items, deduplicating matching productId
+            const merged = [...localItems];
+            data.wishlist.forEach((cloudItem: WishlistItem) => {
+              if (!merged.some((i) => i.productId === cloudItem.productId)) {
+                merged.push(cloudItem);
+              }
             });
-          }
+            return merged;
+          });
         }
       } catch (err) {
         console.error("Failed to sync cloud wishlist:", err);

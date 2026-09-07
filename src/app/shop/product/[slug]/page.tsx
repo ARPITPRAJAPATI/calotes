@@ -8,14 +8,14 @@ import { isValidObjectId } from "@/lib/sanitize";
 // edits or deletes a product, keeping the page always fresh without background CPU burn.
 export const revalidate = 3600;
 
-// Pre-render top 30 active products at build time for instant 0ms edge delivery
+// Pre-render all active products at build time for instant 0ms edge delivery from CDN
 export async function generateStaticParams() {
   try {
     await connectDB();
     const products = await Product.find({ stock: { $gt: 0 } })
       .select('slug _id')
       .sort({ isFeatured: -1, createdAt: -1 })
-      .limit(30)
+      .limit(200)
       .lean();
 
     return products.map((p: any) => ({
