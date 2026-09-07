@@ -95,23 +95,27 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       }
       return true;
     },
-    // Override the jwt callback to always ensure we have the fresh role from the database 
-    // even if the user logged in via Google where the OAuth profile doesn't include a role.
+    // Override the jwt callback to fetch role from the database ONLY on initial sign-in.
+    // On every subsequent request the role is already baked into the encrypted JWT — no DB needed.
     async jwt({ token, user, account, profile }) {
       // First, run the edge-compatible original jwt logic (which attaches user ID if present)
       let finalToken = token;
       if (authConfig.callbacks?.jwt) {
         finalToken = (await (authConfig.callbacks.jwt as any)({ token, user, account, profile })) || token;
       }
-      
-      // If we have an email in the token, fetch their true role from the database
-      if (finalToken.email) {
+
+      // PERF FIX: Only query DB on initial sign-in (when `user` object is present).
+      // `user` is only populated during the first login — all other token refreshes skip this block,
+      // meaning we no longer hit MongoDB on every API call.
+      if (user && finalToken.email) {
         try {
           await connectDB();
-          const dbUser = await User.findOne({ email: finalToken.email.toLowerCase().trim() }).lean();
+          const dbUser = await User.findOne(
+            { email: finalToken.email.toLowerCase().trim() },
+            { role: 1, _id: 1 }   // projection — only fetch the two fields we need
+          ).lean();
           if (dbUser) {
             finalToken.role = dbUser.role || "customer";
-            // Also ensure the DB ID is always present
             finalToken.id = dbUser._id.toString();
           }
         } catch (error) {

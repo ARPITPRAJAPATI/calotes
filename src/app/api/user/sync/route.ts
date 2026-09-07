@@ -15,7 +15,12 @@ export async function GET() {
     }
 
     await connectDB();
-    const user = await User.findOne({ email: session.user.email }).lean();
+    // PERF FIX: Project only the two fields we need instead of fetching the entire user document
+    // (which includes order history, avatar, etc., wasting memory and bandwidth).
+    const user = await User.findOne(
+      { email: session.user.email },
+      { cart: 1, savedWishlist: 1 }
+    ).lean();
 
     if (!user) {
       return NextResponse.json({ cart: [], wishlist: [] }, { status: 200 });
@@ -57,7 +62,7 @@ export async function POST(req: Request) {
     const updatedUser = await User.findOneAndUpdate(
       { email: session.user.email },
       { $set: updateData },
-      { new: true }
+      { new: true, projection: { cart: 1, savedWishlist: 1 } }  // only return what we need
     ).lean();
 
     return NextResponse.json({

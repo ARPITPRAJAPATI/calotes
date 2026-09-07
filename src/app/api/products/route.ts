@@ -64,15 +64,12 @@ export async function GET(req: Request) {
       if (maxPrice) filter.price.$lte = parseFloat(maxPrice);
     }
 
-    // Text search — escape special regex characters before constructing the regex
-    // to prevent ReDoS (regex denial of service) attacks.
+    // Text search — use MongoDB's native $text operator which leverages the B-tree text index
+    // on (name, brand, description). This is orders of magnitude faster than a $regex scan,
+    // which does a full collection scan (O(N)) and completely ignores all indexes.
     if (search) {
-      const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').slice(0, 100);
-      filter.$or = [
-        { name:        { $regex: escapedSearch, $options: 'i' } },
-        { description: { $regex: escapedSearch, $options: 'i' } },
-        { brand:       { $regex: escapedSearch, $options: 'i' } },
-      ];
+      const sanitized = search.trim().slice(0, 100);
+      filter.$text = { $search: sanitized };
     }
 
     // Size filter
