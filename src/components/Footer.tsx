@@ -56,12 +56,13 @@ export default function Footer() {
             <ul className="space-y-3">
               {[
                 { name: "All Items", href: "/shop" },
+                { name: "Boxy Shirts", href: "/shop?category=boxy-shirts" },
+                { name: "Hoodies", href: "/shop?category=hoodies" },
                 { name: "Jackets", href: "/shop?category=jackets" },
+                { name: "Jeans", href: "/shop?category=jeans" },
                 { name: "Shirts", href: "/shop?category=shirts" },
-                { name: "Outerwear", href: "/shop?category=outerwear" },
-                { name: "T-Shirts", href: "/shop?category=t-shirts" },
                 { name: "Sweaters", href: "/shop?category=sweaters" },
-                { name: "Bottoms", href: "/shop?category=bottoms" },
+                { name: "T-Shirts", href: "/shop?category=t-shirts" },
               ].map(l => (
                 <li key={l.name}>
                   <Link

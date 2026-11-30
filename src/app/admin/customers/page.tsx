@@ -28,7 +28,7 @@ export default function AdminCustomersPage() {
     if (!isSilent) setLoading(true);
     else setRefreshing(true);
     try {
-      const res = await fetch('/api/users');
+      const res = await fetch('/api/users', { cache: 'no-store' });
       const data = await res.json();
       if (res.ok) {
         setUsers(data); // Hydrate user directory state lists

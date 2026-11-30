@@ -37,7 +37,7 @@ export default function AdminPromoPage() {
     if (!silent) setLoading(true);
     else setRefreshing(true);
     try {
-      const res = await fetch('/api/promo');
+      const res = await fetch('/api/promo', { cache: 'no-store' });
       const data = await res.json();
       if (res.ok) {
         setPromos(data);

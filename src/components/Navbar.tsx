@@ -18,14 +18,16 @@ import { motion, AnimatePresence } from "framer-motion";
 // Import Branding logo component
 import Logo from "./Logo";
 
-// Config navigation links mapping categories filter search queries
-const CATEGORIES = [
+// Fallback navigation links mapping categories while live DB categories load
+const DEFAULT_CATEGORIES = [
   { name: "All Items", href: "/shop" },
-  { name: "Denim", href: "/shop?category=denim" },
-  { name: "Outerwear", href: "/shop?category=outerwear" },
-  { name: "Oversized", href: "/shop?category=oversized" },
-  { name: "Plus Size", href: "/shop?category=plus-size" },
-  { name: "Accessories", href: "/shop?category=accessories" },
+  { name: "Boxy Shirts", href: "/shop?category=boxy-shirts" },
+  { name: "Hoodies", href: "/shop?category=hoodies" },
+  { name: "Jackets", href: "/shop?category=jackets" },
+  { name: "Jeans", href: "/shop?category=jeans" },
+  { name: "Shirts", href: "/shop?category=shirts" },
+  { name: "Sweaters", href: "/shop?category=sweaters" },
+  { name: "T-Shirts", href: "/shop?category=t-shirts" },
 ];
 
 function ChameleonIcon({ size = 18, className = "" }: { size?: number; className?: string }) {
@@ -84,6 +86,7 @@ export default function Navbar() {
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [navCategories, setNavCategories] = useState(DEFAULT_CATEGORIES);
   const [theme, setTheme] = useState<"light" | "dark" | "calotes">("dark");
   // clientReady: false during SSR and hydration, true only after first client paint
   // useEffect with [] fires ONCE after hydration is complete — never during SSR
@@ -94,6 +97,22 @@ export default function Navbar() {
     const stored = (localStorage.getItem("theme") as "light" | "dark" | "calotes" | null) || "dark";
     setTheme(stored);
     setClientReady(true);
+
+    // Hydrate live categories from DB so newly added/edited categories appear in nav
+    fetch("/api/categories", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((data) => {
+        if (Array.isArray(data) && data.length > 0) {
+          setNavCategories([
+            { name: "All Items", href: "/shop" },
+            ...data.map((c: any) => ({
+              name: String(c.name || "").trim(),
+              href: `/shop?category=${encodeURIComponent(String(c.slug || "").trim().toLowerCase())}`,
+            })),
+          ]);
+        }
+      })
+      .catch(() => {});
   }, []); // Empty: runs exactly once after mount, never during hydration
 
   // Sync DOM classes on pathname changes (calotes mode only applies on home page)
@@ -190,7 +209,7 @@ export default function Navbar() {
                     transition={{ duration: 0.2 }}
                     className="absolute top-full left-0 mt-3 w-44 bg-bg-warm border border-border-warm shadow-2xl p-4 flex flex-col gap-3"
                   >
-                    {CATEGORIES.map(cat => (
+                    {navCategories.map(cat => (
                       <Link
                         key={cat.href}
                         href={cat.href}
@@ -380,6 +399,7 @@ export default function Navbar() {
                 >
                   <Link
                     href={item.href}
+                    onClick={() => setMobileMenuOpen(false)}
                     className="block font-display font-black text-5xl uppercase tracking-tighter text-text hover:text-terracotta transition-colors leading-tight py-3"
                   >
                     {item.label}
@@ -396,10 +416,11 @@ export default function Navbar() {
               >
                 <p className="section-label mb-5">Categories</p>
                 <div className="flex flex-wrap gap-2">
-                  {CATEGORIES.map(cat => (
+                  {navCategories.map(cat => (
                     <Link
                       key={cat.href}
                       href={cat.href}
+                      onClick={() => setMobileMenuOpen(false)}
                       className="text-[9px] font-bold uppercase tracking-[0.3em] px-4 py-2 border border-border text-muted hover:border-terracotta hover:text-terracotta transition-all"
                     >
                       {cat.name}

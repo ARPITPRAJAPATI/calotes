@@ -11,6 +11,7 @@ import { X, Heart, ShoppingBag, Trash2, Sparkles } from "lucide-react";
 // Import custom state context hook managers
 import { useWishlist } from "@/context/WishlistContext";
 import { useCart } from "@/context/CartContext";
+import toast from "react-hot-toast";
 
 export default function WishlistDrawer() {
   // Extract state properties and callbacks from custom wishlist hook
@@ -19,14 +20,40 @@ export default function WishlistDrawer() {
   const { addToCart, setIsCartOpen } = useCart();
 
   // Helper action to insert a saved wishlist item into shopping cart drawer, clearing it from wishlist
-  const handleMoveToCart = (item: typeof items[0]) => {
+  const handleMoveToCart = async (item: typeof items[0]) => {
+    let resolvedSize = "OS";
+    let resolvedStock: number | undefined = undefined;
+    let resolvedPrice = item.price;
+
+    try {
+      const res = await fetch(`/api/products/${item.productId}`, { cache: "no-store" });
+      if (res.status === 404) {
+        toast.error("This piece is no longer available in the vault.");
+        toggleWishlist(item);
+        return;
+      }
+      if (res.ok) {
+        const prod = await res.json();
+        if (prod.stock !== undefined && prod.stock <= 0) {
+          toast.error("This piece is currently sold out.");
+          return;
+        }
+        resolvedSize = Array.isArray(prod.sizes) && prod.sizes.length > 0 ? prod.sizes[0] : "OS";
+        resolvedStock = prod.stock;
+        if (typeof prod.price === "number") resolvedPrice = prod.price;
+      }
+    } catch {
+      // Fallback to saved wishlist item metadata if network fails
+    }
+
     addToCart({
       productId: item.productId,
       name: item.name,
-      price: item.price,
+      price: resolvedPrice,
       image: item.image,
-      size: "OS",        // Default size designation for moved items is One Size
-      quantity: 1,       // Default size quantities is 1
+      size: resolvedSize,
+      quantity: 1,
+      stock: resolvedStock,
     });
     toggleWishlist(item); // Remove the item from wishlist state array
     setIsOpen(false);     // Close wishlist drawer panel

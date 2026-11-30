@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { revalidatePath } from 'next/cache';
 import connectDB from '@/lib/db';
 import Order from '@/models/Order';
 import AuditLog from '@/models/AuditLog';
@@ -68,6 +69,9 @@ export async function PUT(req: Request, { params }: RouteParams) {
             { $set: { stock: 0 } }
           );
         }
+        revalidatePath('/', 'page');
+        revalidatePath('/shop', 'page');
+        revalidatePath('/shop/product/[slug]', 'page');
       } catch (stockErr) {
         console.error('[ADMIN-UPDATE] Stock decrement error:', stockErr);
       }

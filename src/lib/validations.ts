@@ -51,10 +51,15 @@ export const ProductInputSchema = z.object({
 
 /** Schema mapping Category validation rules */
 export const CategoryInputSchema = z.object({
-  name: z.string().min(1, 'Category name is required').trim(),
-  slug: z.string().min(1, 'Slug is required').trim(),
+  name: z.string().trim().min(1, 'Category name is required'),
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .transform((v) => v.replace(/[^a-z0-9-]+/g, '-').replace(/(^-|-$)/g, ''))
+    .refine((v) => v.length > 0, 'Slug is required'),
   description: z.string().trim().optional(),
-  image: z.string().optional(),
+  image: z.string().trim().optional(),
   parent: z.string().nullable().optional(),
 });
 

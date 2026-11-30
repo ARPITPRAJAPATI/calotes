@@ -63,7 +63,7 @@ export default function AdminOrdersPage() {
     if (!isSilent) setLoading(true);
     else setRefreshing(true);
     try {
-      const res = await fetch('/api/orders');
+      const res = await fetch('/api/orders', { cache: 'no-store' });
       const data = await res.json();
       if (res.ok) {
         const orderList = Array.isArray(data) ? data : (data.orders || []);

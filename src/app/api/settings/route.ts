@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { revalidatePath } from 'next/cache';
+import { revalidatePath, revalidateTag } from 'next/cache';
 import connectDB from '@/lib/db';
 import Settings from '@/models/Settings';
 import { auth } from '@/auth';
@@ -37,8 +37,7 @@ export async function GET() {
 
     return NextResponse.json(settings || {}, {
       headers: {
-        // Cache public settings for 2 minutes — admin settings never cached
-        'Cache-Control': isAdmin ? 'no-store' : 'public, s-maxage=120, stale-while-revalidate=600',
+        'Cache-Control': 'no-store, max-age=0',
       },
     });
   } catch (error: any) {
@@ -72,8 +71,10 @@ export async function POST(req: Request) {
       updated = await Settings.findByIdAndUpdate(settings._id, parsed.data, { new: true });
     }
 
-    // Immediately invalidate all pages that display settings-driven content
-    revalidatePath('/', 'layout');       // Hero headline, announcement bar
+    // Immediately invalidate all pages and cached accent color settings
+    revalidateTag('settings', { expire: 0 });
+    revalidatePath('/', 'page');
+    revalidatePath('/', 'layout');       // Hero headline, announcement bar, accent color
     revalidatePath('/about', 'page');   // Brand story images
     revalidatePath('/lookbook', 'page'); // Lookbook gallery
 

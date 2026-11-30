@@ -3,7 +3,7 @@
 // Import state and lifecycle hooks
 import { useState, useEffect } from 'react';
 // Import UI vector graphics icons
-import { Plus, Trash2, Upload } from 'lucide-react';
+import { Plus, Trash2, Upload, Edit, X } from 'lucide-react';
 // Import hot toast notification triggers
 import toast from 'react-hot-toast';
 import ImageCropperModal from '@/components/ImageCropperModal';
@@ -21,6 +21,7 @@ interface Category {
 export default function AdminCategoriesPage() {
   // Category form inputs states
   const [categories, setCategories] = useState<Category[]>([]); // Holds categories list
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [description, setDescription] = useState('');
@@ -34,10 +35,10 @@ export default function AdminCategoriesPage() {
   const [cropperFile, setCropperFile] = useState<File | null>(null);
   const [isCropperOpen, setIsCropperOpen] = useState<boolean>(false);
 
-  // Fetch categories list from backend API
+  // Fetch categories list from backend API (no-store for instant admin updates)
   const fetchCategories = async () => {
     try {
-      const res = await fetch('/api/categories');
+      const res = await fetch('/api/categories', { cache: 'no-store' });
       const data = await res.json();
       if (res.ok) setCategories(data);
     } catch {
@@ -49,10 +50,32 @@ export default function AdminCategoriesPage() {
     fetchCategories();
   }, []);
 
+  // Slug sanitizer helper
+  const normalizeSlug = (val: string) =>
+    val.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+/, '');
+
   // Update slug state on changes to category name (converts spaces/special symbols to hyphens)
   const handleNameChange = (val: string) => {
     setName(val);
-    setSlug(val.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, ''));
+    if (!editingId) {
+      setSlug(val.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, ''));
+    }
+  };
+
+  const startEdit = (cat: Category) => {
+    setEditingId(cat._id);
+    setName(cat.name);
+    setSlug(cat.slug);
+    setDescription(cat.description || '');
+    setImage(cat.image || '');
+  };
+
+  const resetForm = () => {
+    setEditingId(null);
+    setName('');
+    setSlug('');
+    setDescription('');
+    setImage('');
   };
 
   // Intercept file selection and open Cropper
@@ -92,35 +115,40 @@ export default function AdminCategoriesPage() {
     }
   };
 
-  // Post category creation payload to backend database api
+  // Post category creation or update payload to backend database api
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !slug) {
+    const cleanName = name.trim();
+    const cleanSlug = slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/(^-|-$)/g, '');
+    if (!cleanName || !cleanSlug) {
       toast.error('Name and slug are required');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const res = await fetch('/api/categories', {
-        method: 'POST',
+      const url = editingId ? `/api/categories/${editingId}` : '/api/categories';
+      const method = editingId ? 'PUT' : 'POST';
+      const res = await fetch(url, {
+        method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, slug, description, image }),
+        body: JSON.stringify({
+          name: cleanName,
+          slug: cleanSlug,
+          description: description.trim(),
+          image,
+        }),
       });
       const data = await res.json();
 
       if (res.ok) {
-        toast.success('Collection category created!');
-        // Reset form inputs fields
-        setName('');
-        setSlug('');
-        setDescription('');
-        setImage('');
-        fetchCategories(); // Refresh categories list grid
+        toast.success(editingId ? 'Collection category updated!' : 'Collection category created!');
+        resetForm();
+        fetchCategories(); // Refresh categories list grid immediately
       } else {
-        toast.error(data.error || 'Failed to create category');
+        toast.error(data.error || `Failed to ${editingId ? 'update' : 'create'} category`);
       }
-    } catch (err) {
+    } catch {
       toast.error('An error occurred');
     } finally {
       setIsSubmitting(false);
@@ -135,13 +163,15 @@ export default function AdminCategoriesPage() {
       const res = await fetch(`/api/categories/${id}`, {
         method: 'DELETE',
       });
+      const data = await res.json();
       if (res.ok) {
         toast.success('Category deleted');
+        if (editingId === id) resetForm();
         fetchCategories(); // Refresh categories list grid
       } else {
-        toast.error('Failed to delete category');
+        toast.error(data.error || 'Failed to delete category');
       }
-    } catch (err) {
+    } catch {
       toast.error('An error occurred');
     }
   };
@@ -156,11 +186,22 @@ export default function AdminCategoriesPage() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-12">
-        {/* Left column - Creation Form */}
+        {/* Left column - Creation / Edit Form */}
         <div className="lg:col-span-1 space-y-6">
-          <h2 className="text-xs font-black uppercase tracking-[0.2em] border-b border-border pb-2">
-            Create Category
-          </h2>
+          <div className="flex items-center justify-between border-b border-border pb-2">
+            <h2 className="text-xs font-black uppercase tracking-[0.2em]">
+              {editingId ? 'Edit Category' : 'Create Category'}
+            </h2>
+            {editingId && (
+              <button
+                type="button"
+                onClick={resetForm}
+                className="text-[10px] font-black uppercase tracking-widest text-muted hover:text-text flex items-center gap-1"
+              >
+                <X size={12} /> Cancel
+              </button>
+            )}
+          </div>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-1">
               <label className="text-[10px] font-black uppercase tracking-widest text-muted">Name</label>
@@ -179,7 +220,7 @@ export default function AdminCategoriesPage() {
               <input
                 type="text"
                 value={slug}
-                onChange={(e) => setSlug(e.target.value)}
+                onChange={(e) => setSlug(normalizeSlug(e.target.value))}
                 placeholder="e.g., heavyweight-hoodies"
                 className="w-full bg-card border border-border px-4 py-3 text-xs font-bold tracking-widest focus:outline-none focus:border-text transition-colors"
                 required
@@ -232,7 +273,14 @@ export default function AdminCategoriesPage() {
               disabled={isSubmitting || isUploading}
               className="w-full bg-text text-bg py-4 text-[10px] font-black uppercase tracking-widest hover:bg-bg-dark transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
             >
-              <Plus size={14} /> {isSubmitting ? 'Adding...' : 'Add Category'}
+              <Plus size={14} />{' '}
+              {isSubmitting
+                ? editingId
+                  ? 'Saving...'
+                  : 'Adding...'
+                : editingId
+                  ? 'Save Changes'
+                  : 'Add Category'}
             </button>
           </form>
         </div>
@@ -278,13 +326,25 @@ export default function AdminCategoriesPage() {
                       </p>
                     )}
                   </div>
-                  {/* Delete button option */}
-                  <button
-                    onClick={() => handleDelete(cat._id)}
-                    className="absolute top-4 right-4 text-muted hover:text-accent-red transition-colors"
-                  >
-                    <Trash2 size={16} />
-                  </button>
+                  {/* Edit & Delete actions */}
+                  <div className="absolute top-3 right-3 flex items-center gap-1.5 z-10">
+                    <button
+                      type="button"
+                      onClick={() => startEdit(cat)}
+                      className="bg-black/65 hover:bg-black text-white p-1.5 rounded transition-colors cursor-pointer"
+                      title="Edit Category"
+                    >
+                      <Edit size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(cat._id)}
+                      className="bg-black/65 hover:bg-accent-red text-white p-1.5 rounded transition-colors cursor-pointer"
+                      title="Delete Category"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}

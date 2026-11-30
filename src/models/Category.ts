@@ -9,12 +9,15 @@ const CategorySchema = new Schema(
       type: String,
       required: [true, 'Category name is required'],
       unique: true, // Prevents duplicate category name records
+      trim: true,
     },
     // URL-friendly lowercase string segment representing the category in listing query parameters
     slug: {
       type: String,
       required: true,
       unique: true, // Ensures index integrity
+      trim: true,
+      lowercase: true,
     },
     // Brief details describing what type of archive garments belong in this category
     description: String,

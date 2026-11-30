@@ -99,7 +99,7 @@ export default function AdminSettingsPage() {
   // Fetch settings from database configurations on mounts
   const fetchSettings = async () => {
     try {
-      const res = await fetch('/api/settings');
+      const res = await fetch('/api/settings', { cache: 'no-store' });
       const data = await res.json();
       if (res.ok && data) {
         setHeroHeadline(data.heroHeadline || '');

@@ -118,9 +118,10 @@ export async function POST(req: Request) {
         );
       }
 
-      // Immediately invalidate Edge CDN cache so purchased pieces show as SOLD OUT
-      revalidatePath('/', 'layout');
+      // Immediately invalidate ISR cache so purchased pieces show as SOLD OUT
+      revalidatePath('/', 'page');
       revalidatePath('/shop', 'page');
+      revalidatePath('/shop/product/[slug]', 'page');
     } catch (stockErr) {
       // Stock decrement failure is non-fatal (payment already confirmed) — log and continue
       console.error('[WARN] Stock decrement failed for order', order_id, stockErr);

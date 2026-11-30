@@ -59,7 +59,7 @@ export default function ProfilePage() {
   // Query order history API endpoints to fetch items matching authenticated user email
   const fetchOrders = async () => {
     try {
-      const res = await fetch("/api/orders/user");
+      const res = await fetch("/api/orders/user", { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         setOrders(data); // Hydrate order state lists

@@ -15,7 +15,7 @@ export async function GET(req: Request) {
 
     // Pagination
     const page  = Math.max(1, parseInt(searchParams.get('page')  || '1', 10));
-    const limit = Math.min(50, Math.max(1, parseInt(searchParams.get('limit') || '12', 10)));
+    const limit = Math.min(500, Math.max(1, parseInt(searchParams.get('limit') || '12', 10)));
     const skip  = (page - 1) * limit;
 
     // Filtering parameters
@@ -39,13 +39,32 @@ export async function GET(req: Request) {
       if (isValidObjectId(category)) {
         filter.category = category;
       } else {
-        const categorySlug = String(category).toLowerCase();
-        const catDoc = await Category.findOne({ slug: categorySlug }).lean();
+        const rawSlug = String(category)
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/(^-|-$)/g, '');
+        const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const candidates = Array.from(
+          new Set(
+            [
+              rawSlug,
+              rawSlug.endsWith('s') ? rawSlug.slice(0, -1) : `${rawSlug}s`,
+            ].filter(Boolean)
+          )
+        );
+
+        const catDoc = await Category.findOne({
+          $or: candidates.map((c) => ({
+            slug: { $regex: new RegExp(`^${escapeRegex(c)}\\s*$`, 'i') },
+          })),
+        }).lean();
+
         if (catDoc) {
           filter.category = catDoc._id;
         } else {
-          // Fallback: match tags, name, brand, or description for slug keyword (e.g. "denim", "oversized")
-          const catRegex = new RegExp(categorySlug, 'i');
+          // Fallback only when no Category document exists for the requested slug
+          const catRegex = new RegExp(escapeRegex(rawSlug), 'i');
           filter.$or = [
             { tags: catRegex },
             { name: catRegex },
@@ -97,9 +116,8 @@ export async function GET(req: Request) {
       },
     });
 
-    // Edge CDN caching: 5-min fresh, 24h stale-while-revalidate.
-    // On-demand revalidation via revalidatePath() handles instant updates from admin panel.
-    response.headers.set('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=86400');
+    // Always serve live data so Admin and Storefront reflect new/updated/sold items immediately
+    response.headers.set('Cache-Control', 'no-store, max-age=0');
     return response;
   } catch (error: any) {
     console.error('Products fetch failed:', error);
@@ -132,13 +150,18 @@ export async function POST(req: Request) {
 
     const product = await Product.create(parsed.data);
 
-    // Invalidate Edge CDN cache so the new product appears instantly on storefront
-    revalidatePath('/', 'layout');
+    // Invalidate ISR pages immediately so the new product appears across the entire site
+    revalidatePath('/', 'page');
     revalidatePath('/shop', 'page');
+    revalidatePath(`/shop/product/${(product as any).slug}`, 'page');
+    revalidatePath('/shop/product/[slug]', 'page');
 
     return NextResponse.json(product.toObject(), { status: 201 });
   } catch (error: any) {
     console.error('Product create failed:', error);
+    if (error?.code === 11000) {
+      return NextResponse.json({ error: 'A product with this slug or SKU already exists' }, { status: 409 });
+    }
     return NextResponse.json({ error: 'Failed to create product' }, { status: 500 });
   }
 }

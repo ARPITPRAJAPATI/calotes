@@ -125,9 +125,10 @@ export async function POST(req: Request) {
           );
         }
 
-        // Invalidate Edge CDN cache so purchased piece immediately reflects on storefront
-        revalidatePath('/', 'layout');
+        // Invalidate ISR cache so purchased piece immediately reflects on storefront
+        revalidatePath('/', 'page');
         revalidatePath('/shop', 'page');
+        revalidatePath('/shop/product/[slug]', 'page');
       } catch (stockErr) {
         console.error(`[WEBHOOK] Stock decrement failed for order ${order._id}:`, stockErr);
       }

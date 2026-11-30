@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
+import { revalidatePath } from 'next/cache';
 import connectDB from '@/lib/db';
 import Category from '@/models/Category';
 import { auth } from '@/auth';
+import { CategoryInputSchema } from '@/lib/validations';
 
 // GET categories API route: queries all category records sorted alphabetically by name
 export async function GET() {
@@ -10,7 +12,7 @@ export async function GET() {
     const categories = await Category.find().populate('parent').sort('name').lean();
     return NextResponse.json(categories, {
       headers: {
-        'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
+        'Cache-Control': 'no-store, max-age=0',
       },
     });
   } catch (error: any) {
@@ -28,10 +30,29 @@ export async function POST(req: Request) {
     }
 
     await connectDB();
-    const { name, slug, description, image, parent } = await req.json();
+    const body = await req.json();
+    const parsed = CategoryInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Name and slug are required' },
+        { status: 400 }
+      );
+    }
 
-    if (!name || !slug) {
-      return NextResponse.json({ error: 'Name and slug are required' }, { status: 400 });
+    const { name, slug, description, image, parent } = parsed.data;
+    const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const existing = await Category.findOne({
+      $or: [
+        { slug },
+        { name: { $regex: new RegExp(`^${escapedName}$`, 'i') } },
+      ],
+    }).lean();
+
+    if (existing) {
+      return NextResponse.json(
+        { error: 'A category with this name or slug already exists' },
+        { status: 409 }
+      );
     }
 
     const category = await Category.create({
@@ -42,13 +63,8 @@ export async function POST(req: Request) {
       parent: parent || null,
     });
 
-    // Instant on-demand revalidation
-    try {
-      const { revalidatePath } = await import('next/cache');
-      revalidatePath('/shop');
-      revalidatePath('/');
-      revalidatePath('/api/categories');
-    } catch {}
+    revalidatePath('/', 'page');
+    revalidatePath('/shop', 'page');
 
     return NextResponse.json(category.toObject(), { status: 201 });
   } catch (error: any) {

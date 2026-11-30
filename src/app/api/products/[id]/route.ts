@@ -25,7 +25,7 @@ export async function GET(req: Request, { params }: RouteParams) {
       return NextResponse.json({ error: 'Product not found' }, { status: 404 });
     }
     const response = NextResponse.json(product);
-    response.headers.set('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=86400');
+    response.headers.set('Cache-Control', 'no-store, max-age=0');
     return response;
   } catch (error: any) {
     console.error('Product fetch failed:', error);
@@ -79,15 +79,22 @@ export async function PUT(req: Request, { params }: RouteParams) {
       after: updatedProduct?.toObject(),
     });
 
-    // Invalidate Edge CDN caches for the affected product and catalog
+    // Invalidate ISR caches for the affected product (old and new slug), shop, and homepage
     const slug = (updatedProduct as any)?.slug || id;
     revalidatePath(`/shop/product/${slug}`, 'page');
+    if (beforeState.slug && beforeState.slug !== slug) {
+      revalidatePath(`/shop/product/${beforeState.slug}`, 'page');
+    }
+    revalidatePath('/shop/product/[slug]', 'page');
     revalidatePath('/shop', 'page');
-    revalidatePath('/', 'layout');
+    revalidatePath('/', 'page');
 
     return NextResponse.json(updatedProduct?.toObject());
   } catch (error: any) {
     console.error('Product update failed:', error);
+    if (error?.code === 11000) {
+      return NextResponse.json({ error: 'A product with this slug or SKU already exists' }, { status: 409 });
+    }
     return NextResponse.json({ error: 'Failed to update product' }, { status: 500 });
   }
 }
@@ -121,11 +128,12 @@ export async function DELETE(req: Request, { params }: RouteParams) {
       after: null,
     });
     
-    // Invalidate Edge CDN caches so the deleted product disappears instantly
+    // Invalidate ISR caches so the deleted product disappears immediately
     const slug = deletedProduct?.slug || id;
     revalidatePath(`/shop/product/${slug}`, 'page');
+    revalidatePath('/shop/product/[slug]', 'page');
     revalidatePath('/shop', 'page');
-    revalidatePath('/', 'layout');
+    revalidatePath('/', 'page');
 
     return NextResponse.json({ success: true, message: 'Product deleted successfully' });
   } catch (error: any) {

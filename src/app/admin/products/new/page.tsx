@@ -9,7 +9,7 @@ import { Upload, Trash2, ArrowLeft, Plus } from 'lucide-react';
 // Import hot toast notification helpers
 import toast from 'react-hot-toast';
 import ImageCropperModal from '@/components/ImageCropperModal';
-import { compressImage } from '@/lib/clientImageCompressor';
+import { uploadImagesConcurrent } from '@/lib/uploadImages';
 // Import Link for page routing transitions
 import Link from 'next/link';
 
@@ -54,10 +54,10 @@ export default function NewProductPage() {
   // Predefined sizing options mapping
   const availableSizes = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '28', '30', '32', '34', '36', 'Free Size'];
 
-  // Fetch categories list from database API
+  // Fetch categories list from database API (always fresh)
   const fetchCategories = async () => {
     try {
-      const res = await fetch('/api/categories');
+      const res = await fetch('/api/categories', { cache: 'no-store' });
       const data = await res.json();
       if (res.ok) {
         setCategories(data); // Hydrate categories selection options
@@ -79,43 +79,36 @@ export default function NewProductPage() {
 
   const [uploadProgressText, setUploadProgressText] = useState('');
 
-  // Robust sequential batch upload queue: prevents mobile browser crashes and network connection drops
+  // Concurrent batch upload queue (up to 3 simultaneous uploads, preserves order)
   const uploadBatch = async (filesToUpload: File[]) => {
     if (!filesToUpload.length) return;
     setIsUploading(true);
-    let successCount = 0;
+    setUploadProgressText(
+      filesToUpload.length > 1 ? `Uploading (0/${filesToUpload.length})...` : 'Uploading...'
+    );
 
-    for (let i = 0; i < filesToUpload.length; i++) {
-      const file = filesToUpload[i];
-      const progressLabel = filesToUpload.length > 1 ? ` (${i + 1}/${filesToUpload.length})` : '';
-      setUploadProgressText(`Uploading${progressLabel}...`);
-
-      try {
-        const compressed = await compressImage(file);
-        const formData = new FormData();
-        formData.append('file', compressed);
-
-        const res = await fetch('/api/upload', {
-          method: 'POST',
-          body: formData,
-        });
-        const data = await res.json();
-        if (res.ok && data.url) {
-          setImages((prev) => [...prev, data.url]);
-          successCount++;
-        } else {
-          toast.error(`Image ${i + 1} failed: ${data.error || 'Upload rejected'}`);
+    const { urls, failedCount, errors } = await uploadImagesConcurrent(
+      filesToUpload,
+      (completed, total) => {
+        if (total > 1) {
+          setUploadProgressText(`Uploading (${completed}/${total})...`);
         }
-      } catch (err) {
-        console.error('Upload error:', err);
-        toast.error(`Image ${i + 1} upload failed`);
       }
-    }
+    );
 
-    if (successCount === filesToUpload.length) {
-      toast.success(filesToUpload.length > 1 ? `All ${successCount} images uploaded!` : 'Image uploaded successfully!');
-    } else if (successCount > 0) {
-      toast.success(`${successCount} of ${filesToUpload.length} images uploaded.`);
+    if (urls.length > 0) {
+      setImages((prev) => [...prev, ...urls]);
+    }
+    errors.forEach((msg) => toast.error(msg));
+
+    if (failedCount === 0) {
+      toast.success(
+        filesToUpload.length > 1
+          ? `All ${urls.length} images uploaded!`
+          : 'Image uploaded successfully!'
+      );
+    } else if (urls.length > 0) {
+      toast.success(`${urls.length} of ${filesToUpload.length} images uploaded.`);
     }
 
     setIsUploading(false);
@@ -219,6 +212,7 @@ export default function NewProductPage() {
 
       if (res.ok) {
         toast.success('Archive product cataloged!');
+        router.refresh();
         router.push('/admin/products'); // Redirect back to list
       } else {
         const errData = await res.json();

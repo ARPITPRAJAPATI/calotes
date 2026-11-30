@@ -74,7 +74,7 @@ export default function FitCanvasPage() {
   // Queries catalog items from database to populate wardrobe choices list
   const fetchProducts = async () => {
     try {
-      const res = await fetch("/api/products?limit=500");
+      const res = await fetch("/api/products?limit=500", { cache: "no-store" });
       const data = await res.json();
       const productList = Array.isArray(data) ? data : (Array.isArray(data?.products) ? data.products : []);
       if (res.ok) {
@@ -92,7 +92,7 @@ export default function FitCanvasPage() {
     fetchProducts();
 
     // Fetch real categories from DB to power wardrobe filter tabs
-    fetch("/api/categories")
+    fetch("/api/categories", { cache: "no-store" })
       .then(r => r.json())
       .then(data => {
         if (Array.isArray(data)) {

@@ -9,7 +9,7 @@ import { X, SlidersHorizontal, Loader2, ArrowRight, Search, Heart } from "lucide
 // Import Link for page transitions
 import Link from "next/link";
 // Import hook to access query parameters from URL safely in Client Components
-import { useSearchParams } from "next/navigation";
+import { useSearchParams, useRouter } from "next/navigation";
 // Import carousel image viewer component
 import ProductImageSlider from "@/components/ProductImageSlider";
 // Import Types definitions for Product schema validation
@@ -17,60 +17,87 @@ import { Product } from "@/types";
 // Import wishlist hook managers
 import { useWishlist } from "@/context/WishlistContext";
 
+function normalizeCatSlug(raw: string | null | undefined): string {
+  const cleaned = (raw || "").trim().toLowerCase();
+  return cleaned || "all";
+}
+
 function ShopContent() {
   const searchParams   = useSearchParams(); // Reads active URL search parameters (requires Suspense parent container wrap)
-  const initialCat     = searchParams.get("category") || "all"; // Extracted default category filter
+  const router         = useRouter();
+  const urlCategory    = normalizeCatSlug(searchParams.get("category")); // Extracted category filter from URL
   const { toggleWishlist, isInWishlist } = useWishlist(); // Extract wishlist context controls
 
   // Component states
   const [products,      setProducts]      = useState<Product[]>([]); // Holds list of fetched items matching query filters
   const [loading,       setLoading]       = useState(true);          // Controls loading screen overlays
   const [isFilterOpen,  setIsFilterOpen]  = useState(false);         // Controls visibility of mobile filter panel drawers
-  const [activeCategory, setActiveCategory] = useState(initialCat);    // Track active category filters selection
+  const [activeCategory, setActiveCategory] = useState(urlCategory);   // Track active category filters selection
   const [searchQuery,   setSearchQuery]    = useState("");           // Holds user typed search queries
   const [categories,    setCategories]    = useState<{ name: string; slug: string }[]>([
     { name: "All Items", slug: "all" },
   ]);
 
-  // Fetch real categories from database
+  // Keep activeCategory synced whenever the URL query param changes (e.g. clicking "Shop" -> /shop resets to "all")
   useEffect(() => {
-    fetch("/api/categories")
+    setActiveCategory(urlCategory);
+  }, [urlCategory]);
+
+  // Switch category and keep the URL in sync
+  const handleCategoryChange = (slug: string) => {
+    const normalized = normalizeCatSlug(slug);
+    setActiveCategory(normalized);
+    const target = normalized === "all" ? "/shop" : `/shop?category=${encodeURIComponent(normalized)}`;
+    router.replace(target, { scroll: false });
+  };
+
+  // Fetch real categories from database (always fresh)
+  useEffect(() => {
+    fetch("/api/categories", { cache: "no-store" })
       .then(r => r.json())
       .then(data => {
         if (Array.isArray(data) && data.length > 0) {
-          const fetchedCats = data.map((c: any) => ({ name: c.name, slug: c.slug }));
+          const fetchedCats = data.map((c: any) => ({
+            name: String(c.name || "").trim(),
+            slug: normalizeCatSlug(c.slug),
+          }));
           setCategories([{ name: "All Items", slug: "all" }, ...fetchedCats]);
         }
       })
       .catch(() => {});
   }, []);
 
-  // Fetch trigger: instant for category switches, debounced for typed search queries
-  useEffect(() => { 
+  // Fetch trigger: instant for category switches, debounced for typed search queries (with AbortController to avoid race conditions)
+  useEffect(() => {
+    const controller = new AbortController();
     if (searchQuery.trim()) {
       const delayDebounceFn = setTimeout(() => {
-        fetchProducts(); // Query API products with debounce
+        fetchProducts(controller.signal); // Query API products with debounce
       }, 150);
-      return () => clearTimeout(delayDebounceFn);
+      return () => {
+        clearTimeout(delayDebounceFn);
+        controller.abort();
+      };
     } else {
-      fetchProducts(); // Instant query for category clicks
+      fetchProducts(controller.signal); // Instant query for category clicks
+      return () => controller.abort();
     }
   }, [activeCategory, searchQuery]);
 
   // Method executing fetch requests to retrieve list of matched products from MongoDB collection API route
-  const fetchProducts = async () => {
+  const fetchProducts = async (signal?: AbortSignal) => {
     setLoading(true);
     try {
       let url = activeCategory === "all"
         ? "/api/products?limit=500"
-        : `/api/products?category=${activeCategory}&limit=500`;
+        : `/api/products?category=${encodeURIComponent(activeCategory)}&limit=500`;
       
       // Append query parameters if search input is populated
       if (searchQuery) {
         url += `&q=${encodeURIComponent(searchQuery)}`;
       }
       
-      const res  = await fetch(url);
+      const res  = await fetch(url, { cache: "no-store", signal });
       const data = await res.json();
       const productList = Array.isArray(data) ? data : (Array.isArray(data?.products) ? data.products : []);
       if (res.ok) {
@@ -79,11 +106,14 @@ function ShopContent() {
         setProducts([]);
         console.error(`API error (status ${res.status}):`, data);
       }
-    } catch (e) {
+    } catch (e: any) {
+      if (e?.name === "AbortError") return;
       setProducts([]);
       console.error(e);
     } finally {
-      setLoading(false); // Stop loading indicator animations
+      if (!signal?.aborted) {
+        setLoading(false); // Stop loading indicator animations
+      }
     }
   };
 
@@ -146,7 +176,7 @@ function ShopContent() {
           {categories.map(cat => (
             <button
               key={cat.slug}
-              onClick={() => setActiveCategory(cat.slug)}
+              onClick={() => handleCategoryChange(cat.slug)}
               className={`shrink-0 text-[8px] md:text-[9px] font-bold uppercase tracking-[0.3em] px-4 py-2 border transition-all duration-300 ${
                 activeCategory === cat.slug
                   ? "border-terracotta text-terracotta bg-terracotta/5"
@@ -169,7 +199,7 @@ function ShopContent() {
             {categories.map(cat => (
               <li key={cat.slug}>
                 <button
-                  onClick={() => setActiveCategory(cat.slug)}
+                  onClick={() => handleCategoryChange(cat.slug)}
                   className={`flex items-center gap-3 text-[9px] uppercase tracking-[0.3em] font-bold w-full text-left transition-all group ${
                     activeCategory === cat.slug ? "text-terracotta" : "text-muted hover:text-text"
                   }`}
@@ -197,7 +227,7 @@ function ShopContent() {
             // Empty listings placeholder fallbacks
             <div className="h-[50vh] flex flex-col items-center justify-center gap-6 border border-border">
               <p className="section-label">No pieces in this category.</p>
-              <button onClick={() => setActiveCategory("all")} className="btn-outline">
+              <button onClick={() => handleCategoryChange("all")} className="btn-outline">
                 View All
               </button>
             </div>
@@ -213,8 +243,8 @@ function ShopContent() {
                   key={product._id}
                   initial={{ opacity: 0, y: 20 }}
                   animate={{ opacity: 1, y: 0 }}
-                  // Apply cascade delay animations based on map index locations
-                  transition={{ delay: idx * 0.05, ease: [0.16,1,0.3,1] }}
+                  // Cap cascade delay so large catalogs render swiftly
+                  transition={{ delay: Math.min(idx * 0.02, 0.24), ease: [0.16,1,0.3,1] }}
                   className="product-card group relative"
                 >
                   {/* Pinned Wishlist toggle overlay button */}
@@ -328,7 +358,7 @@ function ShopContent() {
                     {categories.map(cat => (
                       <button
                         key={cat.slug}
-                        onClick={() => { setActiveCategory(cat.slug); setIsFilterOpen(false); }}
+                        onClick={() => { handleCategoryChange(cat.slug); setIsFilterOpen(false); }}
                         className={`flex items-center gap-3 text-[9px] uppercase tracking-[0.3em] font-bold w-full text-left py-2 border-b border-border/30 transition-colors ${
                           activeCategory === cat.slug ? "text-terracotta border-terracotta/20" : "text-muted hover:text-text"
                         }`}
