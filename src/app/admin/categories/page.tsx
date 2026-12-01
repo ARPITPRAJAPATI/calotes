@@ -7,7 +7,7 @@ import { Plus, Trash2, Upload, Edit, X } from 'lucide-react';
 // Import hot toast notification triggers
 import toast from 'react-hot-toast';
 import ImageCropperModal from '@/components/ImageCropperModal';
-import { compressImage } from '@/lib/clientImageCompressor';
+import { uploadSingleImage } from '@/lib/uploadImages';
 
 // Category interface schema definitions
 interface Category {
@@ -87,29 +87,17 @@ export default function AdminCategoriesPage() {
     e.target.value = '';
   };
 
-  // Upload single category cover image (cropped or original) to Cloudinary via upload endpoint
+  // Upload single category cover image (cropped or skipped) to Cloudinary via upload helper
   const handleCropComplete = async (fileToUpload: File) => {
     setIsCropperOpen(false);
     setCropperFile(null);
     setIsUploading(true);
     try {
-      const compressed = await compressImage(fileToUpload);
-      const formData = new FormData();
-      formData.append('file', compressed);
-
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData,
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setImage(data.url); // Set returned secure URL
-        toast.success('Category image uploaded successfully!');
-      } else {
-        toast.error(data.error || 'Upload failed');
-      }
-    } catch {
-      toast.error('Image upload failed');
+      const url = await uploadSingleImage(fileToUpload);
+      setImage(url);
+      toast.success('Category image uploaded successfully!');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Image upload failed');
     } finally {
       setIsUploading(false);
     }
@@ -256,7 +244,7 @@ export default function AdminCategoriesPage() {
                 <label className="border border-dashed border-border aspect-square w-full flex flex-col items-center justify-center cursor-pointer hover:border-text transition-colors group">
                   <input
                     type="file"
-                    accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif,image/*"
+                    accept="image/*"
                     onChange={handleFileSelect}
                     className="hidden"
                   />

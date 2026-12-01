@@ -7,7 +7,7 @@ import toast from 'react-hot-toast';
 // Import UI vector graphics icons
 import { Loader2, Save, Upload, Plus, Trash2, GripVertical, ImageIcon, Crop } from 'lucide-react';
 import ImageCropperModal from '@/components/ImageCropperModal';
-import { compressImage } from '@/lib/clientImageCompressor';
+import { uploadSingleImage } from '@/lib/uploadImages';
 
 export default function AdminSettingsPage() {
   // Bind form configurations to individual state hooks
@@ -144,40 +144,28 @@ export default function AdminSettingsPage() {
     setIsCropModalOpen(false);
 
     try {
-      const compressed = await compressImage(fileToUpload);
-      const formData = new FormData();
-      formData.append('file', compressed);
-
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData,
-      });
-      const data = await res.json();
-      if (res.ok && data.url) {
-        if (activeCropTarget === 'desktop') {
-          setHeroImageUrl(data.url);
-          toast.success('Desktop Hero image uploaded!');
-        } else if (activeCropTarget === 'mobile') {
-          setHeroImageMobileUrl(data.url);
-          toast.success('Mobile Hero image uploaded!');
-        } else if (activeCropTarget === 'lookbook' && pendingLookbookIdx !== null) {
-          const idx = pendingLookbookIdx;
-          setLookbookImages(prev => prev.map((img, i) => i === idx ? { ...img, url: data.url } : img));
-          toast.success('Lookbook image uploaded!');
-        } else if (activeCropTarget === 'brand' && pendingBrandIdx !== null) {
-          const idx = pendingBrandIdx;
-          setBrandStoryImages(prev => prev.map((img, i) => i === idx ? { ...img, url: data.url } : img));
-          toast.success('Brand story image uploaded!');
-        } else if (activeCropTarget === 'community' && pendingCommunityIdx !== null) {
-          const idx = pendingCommunityIdx;
-          setCommunityPosts(prev => prev.map((post, i) => i === idx ? { ...post, url: data.url } : post));
-          toast.success('Community photo adjusted & saved!');
-        }
-      } else {
-        toast.error(data.error || 'Failed to upload image');
+      const url = await uploadSingleImage(fileToUpload);
+      if (activeCropTarget === 'desktop') {
+        setHeroImageUrl(url);
+        toast.success('Desktop Hero image uploaded!');
+      } else if (activeCropTarget === 'mobile') {
+        setHeroImageMobileUrl(url);
+        toast.success('Mobile Hero image uploaded!');
+      } else if (activeCropTarget === 'lookbook' && pendingLookbookIdx !== null) {
+        const idx = pendingLookbookIdx;
+        setLookbookImages(prev => prev.map((img, i) => i === idx ? { ...img, url } : img));
+        toast.success('Lookbook image uploaded!');
+      } else if (activeCropTarget === 'brand' && pendingBrandIdx !== null) {
+        const idx = pendingBrandIdx;
+        setBrandStoryImages(prev => prev.map((img, i) => i === idx ? { ...img, url } : img));
+        toast.success('Brand story image uploaded!');
+      } else if (activeCropTarget === 'community' && pendingCommunityIdx !== null) {
+        const idx = pendingCommunityIdx;
+        setCommunityPosts(prev => prev.map((post, i) => i === idx ? { ...post, url } : post));
+        toast.success('Community photo adjusted & saved!');
       }
-    } catch {
-      toast.error('An error occurred during upload');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'An error occurred during upload');
     } finally {
       setIsUploading(false);
       setUploadingLookbookIdx(null);
@@ -324,7 +312,7 @@ export default function AdminSettingsPage() {
                     {isUploading && cropTarget === 'desktop' ? 'Uploading...' : 'Upload PC Image'}
                     <input
                       type="file"
-                      accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif,image/*"
+                      accept="image/*"
                       onChange={(e) => handleFileSelect('desktop', e)}
                       className="hidden"
                       disabled={isUploading}
@@ -370,7 +358,7 @@ export default function AdminSettingsPage() {
                     {isUploading && cropTarget === 'mobile' ? 'Uploading...' : 'Upload Mobile Image'}
                     <input
                       type="file"
-                      accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif,image/*"
+                      accept="image/*"
                       onChange={(e) => handleFileSelect('mobile', e)}
                       className="hidden"
                       disabled={isUploading}
@@ -532,7 +520,7 @@ export default function AdminSettingsPage() {
           <input
             ref={lookbookFileInputRef}
             type="file"
-            accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif,image/*"
+            accept="image/*"
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -642,7 +630,7 @@ export default function AdminSettingsPage() {
           <input
             ref={brandFileInputRef}
             type="file"
-            accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif,image/*"
+            accept="image/*"
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];

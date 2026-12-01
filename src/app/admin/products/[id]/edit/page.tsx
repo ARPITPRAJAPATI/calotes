@@ -1,7 +1,7 @@
 'use client'; // Flags this file as a client component to handle local form states, dynamic param hooks, file selections, and browser fetches
 
 // Import React and hooks (including the use hook for resolving parameter promises)
-import React, { useState, useEffect, use } from 'react';
+import React, { useState, useEffect, use, useRef } from 'react';
 // Import router redirects helper
 import { useRouter } from 'next/navigation';
 // Import UI vector graphics icons
@@ -10,7 +10,7 @@ import { Upload, Trash2, ArrowLeft, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Link from 'next/link';
 import ImageCropperModal from '@/components/ImageCropperModal';
-import { uploadImagesConcurrent } from '@/lib/uploadImages';
+import { uploadImagesConcurrent, createSerializedUploader } from '@/lib/uploadImages';
 
 // Category interface mapping
 interface Category {
@@ -115,41 +115,45 @@ export default function EditProductPage({ params }: PageProps) {
   const [isCropperOpen, setIsCropperOpen] = useState<boolean>(false);
 
   const [uploadProgressText, setUploadProgressText] = useState('');
+  const enqueueUploadRef = useRef<ReturnType<typeof createSerializedUploader> | null>(null);
 
-  // Concurrent batch upload queue (up to 3 simultaneous uploads, preserves order)
-  const uploadBatch = async (filesToUpload: File[]) => {
+  // Serialized sequential upload queue (reuses 1 warm Vercel function, preserves order)
+  const uploadBatch = (filesToUpload: File[]) => {
     if (!filesToUpload.length) return;
-    setIsUploading(true);
-    setUploadProgressText(
-      filesToUpload.length > 1 ? `Uploading (0/${filesToUpload.length})...` : 'Uploading...'
-    );
+    const enqueue = (enqueueUploadRef.current ??= createSerializedUploader());
 
-    const { urls, failedCount, errors } = await uploadImagesConcurrent(
-      filesToUpload,
-      (completed, total) => {
-        if (total > 1) {
-          setUploadProgressText(`Uploading (${completed}/${total})...`);
-        }
-      }
-    );
-
-    if (urls.length > 0) {
-      setImages((prev) => [...prev, ...urls]);
-    }
-    errors.forEach((msg) => toast.error(msg));
-
-    if (failedCount === 0) {
-      toast.success(
-        filesToUpload.length > 1
-          ? `All ${urls.length} images uploaded!`
-          : 'Image uploaded successfully!'
+    return enqueue(async () => {
+      setUploadProgressText(
+        filesToUpload.length > 1 ? `Uploading (0/${filesToUpload.length})...` : 'Uploading...'
       );
-    } else if (urls.length > 0) {
-      toast.success(`${urls.length} of ${filesToUpload.length} images uploaded.`);
-    }
 
-    setIsUploading(false);
-    setUploadProgressText('');
+      const { urls, failedCount, errors } = await uploadImagesConcurrent(
+        filesToUpload,
+        (completed, total) => {
+          if (total > 1) {
+            setUploadProgressText(`Uploading (${completed}/${total})...`);
+          }
+        }
+      );
+
+      if (urls.length > 0) {
+        setImages((prev) => [...prev, ...urls]);
+      }
+      errors.forEach((msg) => toast.error(msg));
+
+      if (failedCount === 0) {
+        toast.success(
+          filesToUpload.length > 1
+            ? `All ${urls.length} images uploaded!`
+            : 'Image uploaded successfully!'
+        );
+      } else if (urls.length > 0) {
+        toast.success(`${urls.length} of ${filesToUpload.length} images uploaded.`);
+      }
+    }, (busy) => {
+      setIsUploading(busy);
+      if (!busy) setUploadProgressText('');
+    });
   };
 
   // Helper to upload a single file (original or cropped) to Cloudinary
@@ -531,7 +535,7 @@ export default function EditProductPage({ params }: PageProps) {
                   <input
                     type="file"
                     multiple
-                    accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif,image/*"
+                    accept="image/*"
                     onChange={handleImageUpload}
                     className="hidden"
                   />

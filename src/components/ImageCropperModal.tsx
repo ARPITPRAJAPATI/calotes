@@ -4,9 +4,10 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   X, ZoomIn, ZoomOut, RotateCcw, RotateCw, Check, Move, 
-  RefreshCw, FlipHorizontal, FlipVertical, Crop, ArrowRight, Loader2, Maximize2
+  RefreshCw, FlipHorizontal, FlipVertical, Crop, ArrowRight, Loader2, Maximize2, AlertCircle
 } from 'lucide-react';
-import { compressImage } from '@/lib/clientImageCompressor';
+import toast from 'react-hot-toast';
+import { compressImage, exportCanvasToFile } from '@/lib/clientImageCompressor';
 
 interface ImageCropperModalProps {
   file: File | null;
@@ -33,6 +34,7 @@ export default function ImageCropperModal({
 }: ImageCropperModalProps) {
   const [imageEl, setImageEl] = useState<HTMLImageElement | null>(null);
   const [isLoadingImage, setIsLoadingImage] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   
   // Crop adjustments
@@ -60,11 +62,13 @@ export default function ImageCropperModal({
   useEffect(() => {
     if (!file || !isOpen) {
       setImageEl(null);
+      setLoadError(null);
       setIsLoadingImage(false);
       return;
     }
 
     setIsLoadingImage(true);
+    setLoadError(null);
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
 
@@ -80,7 +84,9 @@ export default function ImageCropperModal({
     };
 
     img.onerror = () => {
-      console.error('[ImageCropperModal] Failed to load image file');
+      console.error('[ImageCropperModal] Failed to load image file:', file.name, file.type);
+      setImageEl(null);
+      setLoadError('Preview unavailable for this format (e.g. raw HEIC). Tap "Skip Crop" below or pick a JPEG/PNG photo.');
       setIsLoadingImage(false);
     };
 
@@ -351,18 +357,19 @@ export default function ImageCropperModal({
     setAspectRatio(defaultAspectRatio);
   };
 
-  // Export Cropped Image
+  // Export Cropped Image as universal JPEG
   const handleCropAndSave = async () => {
     if (!imageEl || !file || isProcessing) return;
 
     setIsProcessing(true);
+    let exportCanvas: HTMLCanvasElement | null = null;
     try {
-      const exportCanvas = document.createElement('canvas');
+      exportCanvas = document.createElement('canvas');
       const dims = getOutputDimensions();
       exportCanvas.width = dims.width;
       exportCanvas.height = dims.height;
 
-      const ctx = exportCanvas.getContext('2d');
+      const ctx = exportCanvas.getContext('2d', { alpha: false });
       if (!ctx) throw new Error('Canvas 2D context unavailable');
 
       ctx.imageSmoothingEnabled = true;
@@ -405,30 +412,25 @@ export default function ImageCropperModal({
 
       ctx.restore();
 
-      const outputFormat = 'image/webp';
-      await new Promise<void>((resolve) => {
-        exportCanvas.toBlob(
-          async (blob) => {
-            if (!blob) {
-              resolve();
-              return;
-            }
-            const baseName = file.name.replace(/\.[^/.]+$/, '');
-            const croppedFile = new File([blob], `${baseName}.webp`, {
-              type: outputFormat,
-              lastModified: Date.now(),
-            });
-
-            await onCropComplete(croppedFile);
-            resolve();
-          },
-          outputFormat,
-          0.88
-        );
+      const croppedFile = await exportCanvasToFile(exportCanvas, file.name, {
+        outputFormat: 'image/jpeg',
+        initialQuality: 0.88,
       });
+
+      if (!croppedFile) {
+        toast.error('Could not export cropped image. Try "Skip Crop".');
+        return;
+      }
+
+      await onCropComplete(croppedFile);
     } catch (err) {
       console.error('[ImageCropperModal] Error during crop and export:', err);
+      toast.error('Failed to crop image. Try "Skip Crop".');
     } finally {
+      if (exportCanvas) {
+        exportCanvas.width = 0;
+        exportCanvas.height = 0;
+      }
       setIsProcessing(false);
     }
   };
@@ -485,6 +487,11 @@ export default function ImageCropperModal({
               <div className="flex flex-col items-center gap-2 text-muted text-xs">
                 <Loader2 className="w-6 h-6 animate-spin text-terracotta" />
                 <span>Loading Image...</span>
+              </div>
+            ) : loadError ? (
+              <div className="flex flex-col items-center gap-3 px-6 text-center max-w-sm">
+                <AlertCircle className="w-7 h-7 text-terracotta" />
+                <p className="text-xs text-muted leading-relaxed">{loadError}</p>
               </div>
             ) : (
               <canvas ref={canvasRef} className="block select-none" />
@@ -667,7 +674,9 @@ export default function ImageCropperModal({
                         setIsProcessing(true);
                         try {
                           const compressed = await compressImage(file);
-                          onSkipCrop(compressed);
+                          await onSkipCrop(compressed);
+                        } catch {
+                          toast.error('Could not prepare image for upload.');
                         } finally {
                           setIsProcessing(false);
                         }
@@ -705,7 +714,7 @@ export default function ImageCropperModal({
                 </button>
                 <button
                   type="button"
-                  disabled={isProcessing || isLoadingImage}
+                  disabled={isProcessing || isLoadingImage || !imageEl || Boolean(loadError)}
                   onClick={handleCropAndSave}
                   className="btn-primary text-xs px-5 py-2 flex items-center gap-2 disabled:opacity-50"
                 >

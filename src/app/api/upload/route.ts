@@ -23,8 +23,8 @@ const ALLOWED_MIME_TYPES = new Set([
   'image/heif-sequence',
 ]);
 
-// Maximum file size: 10MB (Cloudinary handles up to 10MB easily)
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+// Maximum file size: 4.5MB (matches Vercel serverless request payload cap)
+const MAX_FILE_SIZE_BYTES = 4.5 * 1024 * 1024;
 
 // POST upload API route: validates and uploads images to Cloudinary (Admin protected only)
 export async function POST(req: Request) {
@@ -59,7 +59,7 @@ export async function POST(req: Request) {
     // 4. ── File size validation ─────────────────────────────────────────────────
     if (file.size > MAX_FILE_SIZE_BYTES) {
       return NextResponse.json(
-        { error: `File size (${(file.size / 1024 / 1024).toFixed(1)}MB) exceeds the 5MB limit.` },
+        { error: `File size (${(file.size / 1024 / 1024).toFixed(1)}MB) exceeds the 4.5MB limit.` },
         { status: 413 }
       );
     }
